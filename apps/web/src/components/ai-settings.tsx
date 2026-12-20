@@ -6,7 +6,11 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
 
-type Provider = 'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'custom';
+type Provider = 'openai' | 'anthropic' | 'gemini' | 'grok' | 'openrouter' | 'custom';
+
+const MODEL_HINTS: Partial<Record<Provider, string>> = {
+  grok: 'For example grok-4.7. Create the key at console.x.ai; Grok Build keys do not work here.',
+};
 interface SettingsState {
   settings: { provider: Provider; model: string; baseUrl: string | null; hasKey: boolean } | null;
   demoAvailable: boolean;
@@ -97,6 +101,7 @@ export function AISettings({ initial }: { initial: SettingsState }) {
           <option value="openai">OpenAI</option>
           <option value="anthropic">Anthropic</option>
           <option value="gemini">Gemini</option>
+          <option value="grok">Grok (xAI)</option>
           <option value="openrouter">OpenRouter</option>
           <option value="custom">Custom OpenAI-compatible API</option>
         </select>
@@ -110,7 +115,13 @@ export function AISettings({ initial }: { initial: SettingsState }) {
           required
           maxLength={200}
           placeholder="Enter a model available in your provider account"
+          aria-describedby={MODEL_HINTS[provider] ? 'model-hint' : undefined}
         />
+        {MODEL_HINTS[provider] ? (
+          <p id="model-hint" className="text-xs text-muted-foreground">
+            {MODEL_HINTS[provider]}
+          </p>
+        ) : null}
       </div>
       {provider === 'custom' ? (
         <div className="flex flex-col gap-2">

@@ -6,7 +6,7 @@ This is not generic chat-with-code. Answers are grounded in indexed source, Git 
 
 ## Current status
 
-**Phase 7 — personal providers, broader analysis, and release validation.** Owners can index public repositories, browse source, use keyword/hybrid retrieval, ask streamed questions with checked citations, inspect history, and explore file/symbol dependencies. Personal provider settings support OpenAI, Anthropic, Gemini, OpenRouter, and approved compatible endpoints; saved keys use authenticated encryption. The worker parses JavaScript/TypeScript plus eleven additional language grammars. History supports paginated browsing and optional full-branch cloning with processing limits. Database integration tests, ownership-policy checks, browser tests, and a production worker container are included.
+**Phase 7 — personal providers, broader analysis, and release validation.** Owners can index public repositories, browse source, use keyword/hybrid retrieval, ask streamed questions with checked citations, inspect history, and explore file/symbol dependencies. Personal provider settings support OpenAI, Anthropic, Gemini, Grok (xAI), OpenRouter, and approved compatible endpoints; saved keys use authenticated encryption. The worker parses JavaScript/TypeScript plus eleven additional language grammars. History supports paginated browsing and optional full-branch cloning with processing limits. Database integration tests, ownership-policy checks, browser tests, and a production worker container are included.
 
 Deployment target: **Vercel web + a manually triggered GitHub Actions worker**. See [deployment and verification instructions](docs/DEPLOYMENT.md).
 

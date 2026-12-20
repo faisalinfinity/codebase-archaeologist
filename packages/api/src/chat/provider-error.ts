@@ -48,7 +48,9 @@ export function classifyProviderError(
   error?: unknown,
 ): AIProviderError {
   const value = error && typeof error === 'object' ? (error as Record<string, unknown>) : {};
-  const message = typeof value.message === 'string' ? value.message.slice(0, 4000) : '';
+  // Most providers send { error: { message } }; Grok sends { error: "message" }.
+  const raw = typeof error === 'string' ? error : value.message;
+  const message = typeof raw === 'string' ? raw.slice(0, 4000) : '';
   const code = typeof value.code === 'number' ? value.code : status;
   if (
     provider === 'openrouter' &&
@@ -56,6 +58,9 @@ export function classifyProviderError(
   )
     return new AIProviderError('privacy', provider, code);
   if (code === 401) return new AIProviderError('authentication', provider, code);
+  // Grok answers an invalid key with 400 "Incorrect API key provided".
+  if (code === 400 && /\bapi key\b/i.test(message))
+    return new AIProviderError('authentication', provider, code);
   if (code === 402) return new AIProviderError('account_limit', provider, code);
   if (code === 429) return new AIProviderError('rate_limit', provider, code);
   if (/token.*(?:limit|budget)|context.*length/i.test(message))

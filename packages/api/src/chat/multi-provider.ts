@@ -4,11 +4,12 @@ import { secureProviderFetch } from '../providers/secure-fetch';
 import { AIProviderError, classifyProviderError, responseProviderError } from './provider-error';
 import type { OpenRouterModelPolicy } from './openrouter-models';
 
-export type ProviderName = 'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'custom';
+export type ProviderName = 'openai' | 'anthropic' | 'gemini' | 'grok' | 'openrouter' | 'custom';
 export const PROVIDER_URLS = {
   openai: 'https://api.openai.com/v1',
   anthropic: 'https://api.anthropic.com/v1',
   gemini: 'https://generativelanguage.googleapis.com/v1beta/openai',
+  grok: 'https://api.grok.com/v1',
   openrouter: 'https://openrouter.ai/api/v1',
 };
 
@@ -48,7 +49,8 @@ export class RoutedAIProvider implements AIProvider {
   async *stream(input: StreamInput): AsyncIterable<AIStreamEvent> {
     const anthropic = this.name === 'anthropic';
     const signal = AbortSignal.any([
-      AbortSignal.timeout(this.name === 'openrouter' ? 150_000 : 60_000),
+      // Reasoning-first providers can think for a long time before the first token.
+      AbortSignal.timeout(this.name === 'openrouter' || this.name === 'grok' ? 150_000 : 60_000),
       ...(input.signal ? [input.signal] : []),
     ]);
     const policy = this.name === 'openrouter' ? this.options.openRouterPolicy : undefined;
@@ -81,7 +83,8 @@ export class RoutedAIProvider implements AIProvider {
               : {
                   model: this.model,
                   messages: [{ role: 'system', content: input.instructions }, ...input.messages],
-                  ...(this.name === 'openai'
+                  // Grok deprecates max_tokens; like OpenAI's, its limit excludes reasoning tokens.
+                  ...(this.name === 'openai' || this.name === 'grok'
                     ? { max_completion_tokens: input.maxOutputTokens }
                     : { max_tokens: maxTokens }),
                   ...(policy ? { reasoning: policy.reasoning } : {}),
@@ -142,7 +145,8 @@ export class RoutedAIProvider implements AIProvider {
           const delta = record(choice.delta);
           if (typeof delta.content === 'string') yield { type: 'delta', text: delta.content };
           if (choice.finish_reason) {
-            if (choice.finish_reason !== 'stop')
+            // Grok can end a normal reply with "end_turn" instead of "stop".
+            if (choice.finish_reason !== 'stop' && choice.finish_reason !== 'end_turn')
               throw new AIProviderError(
                 choice.finish_reason === 'length' ? 'token_limit' : 'incomplete_stream',
                 this.name,

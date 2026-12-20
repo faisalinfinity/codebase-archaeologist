@@ -1,5 +1,10 @@
 # Changelog
 
+## Grok provider
+
+- Add Grok (xAI) as a personal AI provider with streamed answers, using a console.x.ai API key.
+- Treat `end_turn` as a completed answer and report Grok's rejected-key responses as an authentication error.
+
 ## Chat experience
 
 - Render answers as GitHub-flavored Markdown with highlighted, copyable code blocks and inline citation chips.

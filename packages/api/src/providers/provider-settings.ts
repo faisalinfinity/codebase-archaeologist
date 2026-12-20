@@ -15,7 +15,7 @@ import { validateCustomBaseUrl } from './secure-fetch';
 
 const settingsSchema = z
   .object({
-    provider: z.enum(['openai', 'anthropic', 'gemini', 'openrouter', 'custom']),
+    provider: z.enum(['openai', 'anthropic', 'gemini', 'grok', 'openrouter', 'custom']),
     model: z
       .string()
       .trim()

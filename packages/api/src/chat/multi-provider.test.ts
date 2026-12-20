@@ -15,7 +15,7 @@ const input = {
   maxOutputTokens: 100,
 };
 
-it.each(['openai', 'gemini', 'openrouter', 'custom'] as const)(
+it.each(['openai', 'gemini', 'grok', 'openrouter', 'custom'] as const)(
   'streams %s with usage and rejects incomplete answers',
   async (provider) => {
     const fetcher = vi
@@ -54,6 +54,59 @@ it.each(['openai', 'gemini', 'openrouter', 'custom'] as const)(
     }).rejects.toMatchObject({ code: 'ai_incomplete_stream' });
   },
 );
+
+it('sends Grok requests to xAI with its token field and accepts end_turn', async () => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(
+      response([
+        { choices: [{ delta: { reasoning_content: 'thinking' }, finish_reason: null }] },
+        { choices: [{ delta: { content: 'Answer [S1]' }, finish_reason: null }] },
+        { choices: [{ delta: {}, finish_reason: 'end_turn' }] },
+        { choices: [], usage: { prompt_tokens: 9, completion_tokens: 3 } },
+        '[DONE]',
+      ]),
+    );
+  const adapter = new RoutedAIProvider({
+    provider: 'grok',
+    model: 'grok-4.7',
+    apiKey: 'xai-secret',
+    fetcher,
+  });
+  const events = [];
+  for await (const event of adapter.stream(input)) events.push(event);
+  expect(events).toEqual([
+    { type: 'delta', text: 'Answer [S1]' },
+    { type: 'completed', usage: { inputTokens: 9, outputTokens: 3 } },
+  ]);
+  const [url, init] = fetcher.mock.calls[0]!;
+  expect(url).toBe('https://api.grok.com/v1/chat/completions');
+  expect(init!.headers).toMatchObject({ Authorization: 'Bearer xai-secret' });
+  const body = JSON.parse(init!.body as string);
+  expect(body).toMatchObject({ model: 'grok-4.7', max_completion_tokens: 100, stream: true });
+  expect(body).not.toHaveProperty('max_tokens');
+});
+
+it('reports a rejected Grok key as an authentication failure', async () => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        code: 'invalid-argument',
+        error: 'Incorrect API key provided. You can obtain an API key from https://console.x.ai.',
+      }),
+      { status: 400 },
+    ),
+  );
+  const adapter = new RoutedAIProvider({
+    provider: 'grok',
+    model: 'grok-4.7',
+    apiKey: 'bad-key',
+    fetcher,
+  });
+  await expect(async () => {
+    for await (const event of adapter.stream(input)) void event;
+  }).rejects.toMatchObject({ code: 'ai_authentication', provider: 'grok', upstreamStatus: 400 });
+});
 
 it('streams Anthropic native events and captures token usage', async () => {
   const fetcher = vi

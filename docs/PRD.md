@@ -107,7 +107,7 @@ At Phase 6, full history, PR/issue file linking, richer symbol-level graphs, BYO
 
 ## Phase 7 — implemented
 
-- Owner-protected AI settings with AES-256-GCM encrypted keys, model selection, and key removal. OpenAI, Anthropic, Gemini, OpenRouter, and administrator-approved compatible APIs share the streaming provider interface.
+- Owner-protected AI settings with AES-256-GCM encrypted keys, model selection, and key removal. OpenAI, Anthropic, Gemini, Grok (xAI), OpenRouter, and administrator-approved compatible APIs share the streaming provider interface.
 - Packaged Tree-sitter WASM grammars for Python, Go, Rust, Java, C/C++, Ruby, C#, PHP, Kotlin, and Swift; existing JavaScript/TypeScript parsing remains in place.
 - Conservative JavaScript/TypeScript call, construction, and inheritance edges, named/default/namespace import references, tsconfig path mappings, and workspace entry-point resolution. Ambiguous targets stay unresolved.
 - Optional full-branch clones with configurable history count/time limits, paginated commit browsing, changed-file PR metadata, and issue file links from explicit path mentions and linked closing PRs.
@@ -118,20 +118,20 @@ Deployment provisioning and live-account verification depend on the chosen hosti
 
 ## Functional requirements (full MVP)
 
-| ID  | Requirement                                                                           |
-| --- | ------------------------------------------------------------------------------------- |
-| F1  | Accept, validate, and normalize public GitHub repository URLs.                        |
-| F2  | Create per-user repository records; do not leak another user’s data.                  |
-| F3  | Clone/read with Git in a worker **without executing** repository programs.            |
-| F4  | Parse supported languages via AST (Tree-sitter), extract symbols and edges.           |
-| F5  | Index docs and important config; ignore `node_modules`, binaries, lockfiles, secrets. |
-| F6  | Index commits, file history, public issues and PRs.                                   |
-| F7  | Embed chunks into PostgreSQL + pgvector; hybrid retrieve; cite sources.               |
-| F8  | Chat answers WHAT / WHY / HOW / WHAT CHANGED / IMPACT, not generic summaries.         |
-| F9  | Provider router: OpenAI, Anthropic, Gemini, OpenRouter, OpenAI-compatible custom.     |
-| F10 | Demo AI key never leaves the server. BYOK stored encrypted at rest.                   |
-| F11 | Idempotent index jobs with a visible state machine and retries.                       |
-| F12 | Rate limits and configurable size/timeout/cost guards.                                |
+| ID  | Requirement                                                                             |
+| --- | --------------------------------------------------------------------------------------- |
+| F1  | Accept, validate, and normalize public GitHub repository URLs.                          |
+| F2  | Create per-user repository records; do not leak another user’s data.                    |
+| F3  | Clone/read with Git in a worker **without executing** repository programs.              |
+| F4  | Parse supported languages via AST (Tree-sitter), extract symbols and edges.             |
+| F5  | Index docs and important config; ignore `node_modules`, binaries, lockfiles, secrets.   |
+| F6  | Index commits, file history, public issues and PRs.                                     |
+| F7  | Embed chunks into PostgreSQL + pgvector; hybrid retrieve; cite sources.                 |
+| F8  | Chat answers WHAT / WHY / HOW / WHAT CHANGED / IMPACT, not generic summaries.           |
+| F9  | Provider router: OpenAI, Anthropic, Gemini, Grok, OpenRouter, OpenAI-compatible custom. |
+| F10 | Demo AI key never leaves the server. BYOK stored encrypted at rest.                     |
+| F11 | Idempotent index jobs with a visible state machine and retries.                         |
+| F12 | Rate limits and configurable size/timeout/cost guards.                                  |
 
 ## Non-functional requirements
 
