@@ -436,6 +436,7 @@ export const chatMessages = pgTable(
     tokenUsage: integer('token_usage'),
     retrievalMetadataJson: jsonb('retrieval_metadata_json').$type<Record<string, unknown>>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    supersededAt: timestamp('superseded_at', { withTimezone: true }),
   },
   (table) => [
     index('chat_messages_session_idx').on(table.sessionId),

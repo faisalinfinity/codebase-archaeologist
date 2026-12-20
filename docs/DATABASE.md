@@ -65,4 +65,6 @@ Generic migrations do **not** enable Supabase RLS (`auth.uid()` is not present o
 
 Migration 0011 adds one active provider config/key per user. `api_keys.encrypted_key` stores versioned authenticated ciphertext; plaintext keys exist only during submission and server-side provider construction. Migration 0012 creates the server-only `request_limits` table, keyed by `(user_id, action)`, with atomic hourly counters.
 
+Migration 0013 adds `chat_messages.superseded_at`. Regenerate and edit-and-resend mark the replaced user message and every later message in the session as superseded, in the same transaction that saves the new turn and under a session row lock. Superseded messages are hidden from the conversation and model context but still count toward the hourly chat limit. Deploy the migration before the application: chat inserts name the new column.
+
 Index-job creation locks the repository row and reuses an active job to serialize concurrent re-index requests. Pending jobs can be safely re-enqueued using BullMQ's stable job ID after Redis becomes available. Use `DIRECT_DATABASE_URL` for migrations when supplied; runtime traffic uses `DATABASE_URL`.

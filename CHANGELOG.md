@@ -1,5 +1,11 @@
 # Changelog
 
+## Chat experience
+
+- Render answers as GitHub-flavored Markdown with highlighted, copyable code blocks and inline citation chips.
+- Stream answers with a stop control, auto-scroll, suggested questions, and per-answer source lists.
+- Add regenerate for the latest answer and edit-and-resend for any question; replaced turns are superseded atomically (migration 0013) and still count toward chat limits.
+
 ## OpenRouter reasoning compatibility fix
 
 - Discover reasoning capabilities and choose a supported low effort, including MiniMax M3.1 Flash (free).

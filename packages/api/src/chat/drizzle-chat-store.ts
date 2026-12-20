@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gte } from 'drizzle-orm';
+import { and, count, desc, eq, gt, gte, isNull, or } from 'drizzle-orm';
 
 import {
   chatMessages,
@@ -9,8 +9,8 @@ import {
 } from '@archaeologist/db';
 import type { ChatCitationDto, ChatMessageDto, ChatSessionDto } from '@archaeologist/shared';
 
-import { NotFoundError } from '../errors';
-import type { ChatStore, SaveChatTurnInput } from './chat-store';
+import { NotFoundError, ValidationError } from '../errors';
+import type { ChatStore, SaveChatTurnInput, SavedChatTurn } from './chat-store';
 
 function toSession(row: typeof chatSessions.$inferSelect): ChatSessionDto {
   return {
@@ -82,7 +82,7 @@ export class DrizzleChatStore implements ChatStore {
     const rows = await this.db
       .select()
       .from(chatMessages)
-      .where(eq(chatMessages.sessionId, sessionId))
+      .where(and(eq(chatMessages.sessionId, sessionId), isNull(chatMessages.supersededAt)))
       .orderBy(desc(chatMessages.createdAt), desc(chatMessages.id))
       .limit(limit);
     return rows.reverse().map(toMessage);
@@ -103,7 +103,10 @@ export class DrizzleChatStore implements ChatStore {
     return Number(rows[0]?.value ?? 0);
   }
 
-  async saveTurn(input: SaveChatTurnInput): Promise<string> {
+  async saveTurn(input: SaveChatTurnInput): Promise<SavedChatTurn> {
+    if (input.replaceFromMessageId && !input.sessionId) {
+      throw new ValidationError('A session is required to replace a message.');
+    }
     return this.db.transaction(async (tx) => {
       let sessionId = input.sessionId;
       if (sessionId) {
@@ -117,8 +120,43 @@ export class DrizzleChatStore implements ChatStore {
               eq(chatSessions.repositoryId, input.repositoryId),
             ),
           )
-          .limit(1);
+          .limit(1)
+          // Serializes concurrent turns in one session, so two regenerates cannot both win.
+          .for('update');
         if (!rows[0]) throw new NotFoundError('Chat session not found.');
+        if (input.replaceFromMessageId) {
+          const targets = await tx
+            .select({ id: chatMessages.id, createdAt: chatMessages.createdAt })
+            .from(chatMessages)
+            .where(
+              and(
+                eq(chatMessages.id, input.replaceFromMessageId),
+                eq(chatMessages.sessionId, sessionId),
+                eq(chatMessages.role, 'user'),
+                isNull(chatMessages.supersededAt),
+              ),
+            )
+            .limit(1);
+          const target = targets[0];
+          if (!target) throw new NotFoundError('Chat message not found.');
+          // Matches listMessages ordering (created_at, id): the target and everything after it.
+          await tx
+            .update(chatMessages)
+            .set({ supersededAt: new Date() })
+            .where(
+              and(
+                eq(chatMessages.sessionId, sessionId),
+                isNull(chatMessages.supersededAt),
+                or(
+                  gt(chatMessages.createdAt, target.createdAt),
+                  and(
+                    eq(chatMessages.createdAt, target.createdAt),
+                    gte(chatMessages.id, target.id),
+                  ),
+                ),
+              ),
+            );
+        }
       } else {
         const rows = await tx
           .insert(chatSessions)
@@ -131,23 +169,30 @@ export class DrizzleChatStore implements ChatStore {
         sessionId = rows[0]?.id ?? null;
         if (!sessionId) throw new Error('Could not create chat session.');
       }
+      // Taken after the session lock so this turn sorts after any turn saved while waiting.
       const now = new Date();
-      await tx.insert(chatMessages).values([
-        { sessionId, role: 'user', content: input.question, createdAt: now },
-        {
-          sessionId,
-          role: 'assistant',
-          content: input.answer,
-          provider: input.provider,
-          model: input.model,
-          tokenUsage:
-            input.tokensIn !== null && input.tokensOut !== null
-              ? input.tokensIn + input.tokensOut
-              : null,
-          retrievalMetadataJson: { citations: input.citations },
-          createdAt: new Date(now.getTime() + 1),
-        },
-      ]);
+      const inserted = await tx
+        .insert(chatMessages)
+        .values([
+          { sessionId, role: 'user', content: input.question, createdAt: now },
+          {
+            sessionId,
+            role: 'assistant',
+            content: input.answer,
+            provider: input.provider,
+            model: input.model,
+            tokenUsage:
+              input.tokensIn !== null && input.tokensOut !== null
+                ? input.tokensIn + input.tokensOut
+                : null,
+            retrievalMetadataJson: { citations: input.citations },
+            createdAt: new Date(now.getTime() + 1),
+          },
+        ])
+        .returning({ id: chatMessages.id, role: chatMessages.role });
+      const userMessageId = inserted.find((row) => row.role === 'user')?.id;
+      const assistantMessageId = inserted.find((row) => row.role === 'assistant')?.id;
+      if (!userMessageId || !assistantMessageId) throw new Error('Could not save chat turn.');
       await tx
         .update(chatSessions)
         .set({ updatedAt: new Date(now.getTime() + 1) })
@@ -162,7 +207,7 @@ export class DrizzleChatStore implements ChatStore {
           metadataJson: { provider: input.provider, model: input.model, sessionId },
         });
       }
-      return sessionId;
+      return { sessionId, userMessageId, assistantMessageId };
     });
   }
 }

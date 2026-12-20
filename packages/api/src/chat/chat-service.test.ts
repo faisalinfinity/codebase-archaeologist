@@ -161,4 +161,143 @@ describe('ChatService', () => {
       citations: [expect.objectContaining({ kind: 'commit' })],
     });
   });
+
+  describe('regenerate and edit-and-resend', () => {
+    function recordingProvider(answers: string[], seen: number[]): AIProvider {
+      return {
+        name: 'fake',
+        model: 'fake-model',
+        async *stream(input) {
+          seen.push(input.messages.length);
+          const answer = answers.shift();
+          if (!answer) throw new Error('provider unavailable');
+          yield { type: 'delta', text: answer };
+          yield { type: 'completed', usage: { inputTokens: 10, outputTokens: 5 } };
+        },
+      };
+    }
+
+    async function ask(service: ChatService, repositoryId: string, body: Record<string, unknown>) {
+      const prepared = await service.prepare(owner, repositoryId, body);
+      const events = [];
+      for await (const event of prepared.stream()) events.push(event);
+      const done = events.at(-1);
+      if (!done || done.type !== 'done') throw new Error('Missing completion event.');
+      return done;
+    }
+
+    it('replaces the last answer and sends the model only the earlier context', async () => {
+      const seen: number[] = [];
+      const provider = recordingProvider(
+        ['First [S1].', 'Second [S1].', 'Second again [S1].'],
+        seen,
+      );
+      const { service, repositoryId } = await fixture(provider);
+      const first = await ask(service, repositoryId, { question: 'Explain authenticate.' });
+      const second = await ask(service, repositoryId, {
+        question: 'What does it return?',
+        sessionId: first.sessionId,
+      });
+      const regenerated = await ask(service, repositoryId, {
+        question: 'What does it return?',
+        sessionId: first.sessionId,
+        replaceFromMessageId: second.userMessageId,
+      });
+      // Prior turn (2 messages) + the current question; the replaced turn is excluded.
+      expect(seen).toEqual([1, 3, 3]);
+      const saved = await service.getSession(owner, repositoryId, first.sessionId);
+      expect(saved.messages.map((message) => message.content)).toEqual([
+        'Explain authenticate.',
+        'First [S1].',
+        'What does it return?',
+        'Second again [S1].',
+      ]);
+      expect(saved.messages[2]?.id).toBe(regenerated.userMessageId);
+      expect(saved.messages[3]?.id).toBe(regenerated.assistantMessageId);
+    });
+
+    it('edits an earlier question and drops every later turn', async () => {
+      const seen: number[] = [];
+      const provider = recordingProvider(['One [S1].', 'Two [S1].', 'Edited [S1].'], seen);
+      const { service, repositoryId } = await fixture(provider);
+      const first = await ask(service, repositoryId, { question: 'Explain authenticate.' });
+      await ask(service, repositoryId, { question: 'And then?', sessionId: first.sessionId });
+      await ask(service, repositoryId, {
+        question: 'Explain authenticate in detail.',
+        sessionId: first.sessionId,
+        replaceFromMessageId: first.userMessageId,
+      });
+      expect(seen.at(-1)).toBe(1);
+      const saved = await service.getSession(owner, repositoryId, first.sessionId);
+      expect(saved.messages.map((message) => message.content)).toEqual([
+        'Explain authenticate in detail.',
+        'Edited [S1].',
+      ]);
+    });
+
+    it('counts replaced turns toward the hourly limit', async () => {
+      const provider = recordingProvider(['A [S1].', 'B [S1].', 'C [S1].'], []);
+      const { service, repositoryId } = await fixture(provider, {
+        MAX_CHAT_REQUESTS_PER_HOUR: '2',
+      });
+      const first = await ask(service, repositoryId, { question: 'Explain authenticate.' });
+      await ask(service, repositoryId, {
+        question: 'Explain authenticate.',
+        sessionId: first.sessionId,
+        replaceFromMessageId: first.userMessageId,
+      });
+      const latest = await service.getSession(owner, repositoryId, first.sessionId);
+      await expect(
+        service.prepare(owner, repositoryId, {
+          question: 'Explain authenticate.',
+          sessionId: first.sessionId,
+          replaceFromMessageId: latest.messages[0]?.id,
+        }),
+      ).rejects.toMatchObject({ status: 429 });
+    });
+
+    it('rejects replacing an assistant message, an unknown message, or without a session', async () => {
+      const provider = recordingProvider(['A [S1].'], []);
+      const { service, repositoryId } = await fixture(provider);
+      const first = await ask(service, repositoryId, { question: 'Explain authenticate.' });
+      await expect(
+        service.prepare(owner, repositoryId, {
+          question: 'Again?',
+          sessionId: first.sessionId,
+          replaceFromMessageId: first.assistantMessageId,
+        }),
+      ).rejects.toMatchObject({ status: 404 });
+      await expect(
+        service.prepare(owner, repositoryId, {
+          question: 'Again?',
+          sessionId: first.sessionId,
+          replaceFromMessageId: '33333333-3333-3333-3333-333333333333',
+        }),
+      ).rejects.toMatchObject({ status: 404 });
+      await expect(
+        service.prepare(owner, repositoryId, {
+          question: 'Again?',
+          replaceFromMessageId: first.userMessageId,
+        }),
+      ).rejects.toMatchObject({ status: 422 });
+    });
+
+    it('keeps the original turn when a regenerate fails', async () => {
+      const provider = recordingProvider(['Original [S1].'], []);
+      const { service, repositoryId } = await fixture(provider);
+      const first = await ask(service, repositoryId, { question: 'Explain authenticate.' });
+      await expect(
+        ask(service, repositoryId, {
+          question: 'Explain authenticate.',
+          sessionId: first.sessionId,
+          replaceFromMessageId: first.userMessageId,
+        }),
+      ).rejects.toThrow('provider unavailable');
+      const saved = await service.getSession(owner, repositoryId, first.sessionId);
+      expect(saved.messages.map((message) => message.content)).toEqual([
+        'Explain authenticate.',
+        'Original [S1].',
+      ]);
+    });
+  });
 });

@@ -22,8 +22,13 @@ const requestSchema = z
   .object({
     question: z.string().trim().min(2).max(2000),
     sessionId: z.string().uuid().optional(),
+    /** Regenerate / edit-and-resend: replace this user message and everything after it. */
+    replaceFromMessageId: z.string().uuid().optional(),
   })
-  .strict();
+  .strict()
+  .refine((body) => !body.replaceFromMessageId || body.sessionId, {
+    message: 'A session is required to replace a message.',
+  });
 
 const INSTRUCTIONS = [
   'You explain a source repository using only the evidence in the current user message.',
@@ -31,7 +36,10 @@ const INSTRUCTIONS = [
   'Cite factual claims with exact evidence markers: [S1] for source, [H1] for commits, [P1] for PRs, [I1] for issues.',
   'Never invent a citation marker, file path, commit, line number, or behavior.',
   'If the evidence is insufficient, say what is missing instead of guessing.',
-  'Use concise, plain language. Do not claim to have run the repository code.',
+  'Write like a helpful senior engineer: lead with a direct answer, then explain in clear, conversational language.',
+  'Format the answer as GitHub-flavored Markdown: short paragraphs, bullet or numbered lists for steps,',
+  '`inline code` for identifiers and paths, fenced code blocks with a language tag for code, and ## headings only for long answers.',
+  'Place each citation marker directly after the claim it supports. Be concise and do not claim to have run the repository code.',
 ].join(' ');
 
 export type ChatStreamEvent =
@@ -39,6 +47,8 @@ export type ChatStreamEvent =
   | {
       type: 'done';
       sessionId: string;
+      userMessageId: string;
+      assistantMessageId: string;
       answer: string;
       citations: ChatCitationDto[];
       usage: AIUsage;
@@ -116,10 +126,18 @@ export class ChatService {
     const parsed = requestSchema.safeParse(body);
     if (!parsed.success)
       throw new ValidationError(parsed.error.issues[0]?.message ?? 'Invalid chat request.');
-    const { question, sessionId = null } = parsed.data;
-    const priorMessages = sessionId
+    const { question, sessionId = null, replaceFromMessageId = null } = parsed.data;
+    let priorMessages = sessionId
       ? (await this.getSession(user, repositoryId, sessionId)).messages
       : [];
+    if (replaceFromMessageId) {
+      const index = priorMessages.findIndex(
+        (message) => message.id === replaceFromMessageId && message.role === 'user',
+      );
+      if (index < 0) throw new NotFoundError('Chat message not found.');
+      // The model sees the conversation as it was before the replaced message.
+      priorMessages = priorMessages.slice(0, index);
+    }
     const hourlyLimit = positiveInt(this.env.MAX_CHAT_REQUESTS_PER_HOUR, 20, 200);
     const recent = await this.store.countRecentTurns(
       user.id,
@@ -178,8 +196,9 @@ export class ChatService {
           citations = [];
         }
         signal?.throwIfAborted();
-        const savedSessionId = await store.saveTurn({
+        const saved = await store.saveTurn({
           sessionId,
+          replaceFromMessageId,
           ownerUserId: user.id,
           repositoryId,
           question,
@@ -190,7 +209,15 @@ export class ChatService {
           tokensIn: usage.inputTokens,
           tokensOut: usage.outputTokens,
         });
-        yield { type: 'done' as const, sessionId: savedSessionId, answer, citations, usage };
+        yield {
+          type: 'done' as const,
+          sessionId: saved.sessionId,
+          userMessageId: saved.userMessageId,
+          assistantMessageId: saved.assistantMessageId,
+          answer,
+          citations,
+          usage,
+        };
       },
     };
   }

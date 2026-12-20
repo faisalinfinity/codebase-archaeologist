@@ -36,3 +36,34 @@
     @apply min-h-screen bg-background font-sans text-foreground antialiased;
   }
 }
+
+@layer components {
+  /* Blinking caret at the end of a streaming chat answer. */
+  .chat-streaming > :last-child::after {
+    content: '';
+    display: inline-block;
+    width: 0.55rem;
+    height: 0.55rem;
+    margin-left: 0.35rem;
+    border-radius: 9999px;
+    background: currentColor;
+    vertical-align: middle;
+    animation: chat-caret 1s ease-in-out infinite;
+  }
+
+  @keyframes chat-caret {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.2;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .chat-streaming > :last-child::after {
+      animation: none;
+    }
+  }
+}

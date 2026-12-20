@@ -1,11 +1,13 @@
 import type { ChatMessageDto, ChatSessionDto } from '@archaeologist/shared';
 
-import { NotFoundError } from '../errors';
-import type { ChatStore, SaveChatTurnInput } from './chat-store';
+import { NotFoundError, ValidationError } from '../errors';
+import type { ChatStore, SaveChatTurnInput, SavedChatTurn } from './chat-store';
 
 export class InMemoryChatStore implements ChatStore {
   readonly sessions = new Map<string, ChatSessionDto>();
   readonly messages = new Map<string, ChatMessageDto[]>();
+  /** Replaced by regenerate / edit; hidden from listings but still rate-limited. */
+  readonly supersededMessages = new Map<string, ChatMessageDto[]>();
 
   async listSessions(
     ownerUserId: string,
@@ -30,8 +32,12 @@ export class InMemoryChatStore implements ChatStore {
 
   async countRecentTurns(ownerUserId: string, since: Date): Promise<number> {
     let count = 0;
-    for (const [sessionId, messages] of this.messages) {
+    for (const sessionId of this.sessions.keys()) {
       if (this.sessions.get(sessionId)?.ownerUserId !== ownerUserId) continue;
+      const messages = [
+        ...(this.messages.get(sessionId) ?? []),
+        ...(this.supersededMessages.get(sessionId) ?? []),
+      ];
       count += messages.filter(
         (message) => message.role === 'user' && new Date(message.createdAt) >= since,
       ).length;
@@ -39,7 +45,10 @@ export class InMemoryChatStore implements ChatStore {
     return count;
   }
 
-  async saveTurn(input: SaveChatTurnInput): Promise<string> {
+  async saveTurn(input: SaveChatTurnInput): Promise<SavedChatTurn> {
+    if (input.replaceFromMessageId && !input.sessionId) {
+      throw new ValidationError('A session is required to replace a message.');
+    }
     const now = new Date();
     let session = input.sessionId ? this.sessions.get(input.sessionId) : null;
     if (
@@ -85,12 +94,24 @@ export class InMemoryChatStore implements ChatStore {
           : null,
       createdAt: new Date(now.getTime() + 1).toISOString(),
     };
+    let active = this.messages.get(session.id) ?? [];
+    if (input.replaceFromMessageId) {
+      const index = active.findIndex(
+        (message) => message.id === input.replaceFromMessageId && message.role === 'user',
+      );
+      if (index < 0) throw new NotFoundError('Chat message not found.');
+      this.supersededMessages.set(session.id, [
+        ...(this.supersededMessages.get(session.id) ?? []),
+        ...active.slice(index),
+      ]);
+      active = active.slice(0, index);
+    }
     this.sessions.set(session.id, { ...session, updatedAt: assistantMessage.createdAt });
-    this.messages.set(session.id, [
-      ...(this.messages.get(session.id) ?? []),
-      userMessage,
-      assistantMessage,
-    ]);
-    return session.id;
+    this.messages.set(session.id, [...active, userMessage, assistantMessage]);
+    return {
+      sessionId: session.id,
+      userMessageId: userMessage.id,
+      assistantMessageId: assistantMessage.id,
+    };
   }
 }

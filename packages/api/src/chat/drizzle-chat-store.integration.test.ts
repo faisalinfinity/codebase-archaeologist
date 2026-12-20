@@ -36,7 +36,7 @@ testWithDatabase(
         commitSha: 'abc123',
         githubUrl: 'https://github.com/integration/chat/blob/abc123/src/auth.ts#L2',
       };
-      const sessionId = await chats.saveTurn({
+      const { sessionId } = await chats.saveTurn({
         sessionId: null,
         ownerUserId: userId,
         repositoryId,
@@ -88,6 +88,44 @@ testWithDatabase(
         .where(eq(schema.usageEvents.userId, userId));
       expect(usage).toHaveLength(1);
       expect(usage[0]).toMatchObject({ tokensIn: 20, tokensOut: 8 });
+
+      const regenerated = await chats.saveTurn({
+        sessionId,
+        replaceFromMessageId: messages[2]!.id,
+        ownerUserId: userId,
+        repositoryId,
+        question: 'Why was it added?',
+        answer: 'A clearer reason [S1].',
+        citations: [citation],
+        provider: 'fake',
+        model: 'fake-model',
+        tokensIn: null,
+        tokensOut: null,
+      });
+      const afterRegenerate = await chats.listMessages(sessionId, 10);
+      expect(afterRegenerate.map((message) => message.id)).toEqual([
+        messages[0]!.id,
+        messages[1]!.id,
+        regenerated.userMessageId,
+        regenerated.assistantMessageId,
+      ]);
+      // Superseded turns stay counted so regenerate cannot bypass the hourly limit.
+      expect(await chats.countRecentTurns(userId, new Date(Date.now() - 60_000))).toBe(3);
+      await expect(
+        chats.saveTurn({
+          sessionId,
+          replaceFromMessageId: messages[2]!.id,
+          ownerUserId: userId,
+          repositoryId,
+          question: 'Stale replace',
+          answer: 'Nope [S1].',
+          citations: [citation],
+          provider: 'fake',
+          model: 'fake-model',
+          tokensIn: null,
+          tokensOut: null,
+        }),
+      ).rejects.toMatchObject({ status: 404 });
     } finally {
       await db.delete(schema.users).where(eq(schema.users.id, userId));
       await client.end();
