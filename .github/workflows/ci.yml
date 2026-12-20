@@ -15,7 +15,7 @@ concurrency:
 jobs:
   verify:
     name: lint-typecheck-test-build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: pgvector/pgvector:pg16
